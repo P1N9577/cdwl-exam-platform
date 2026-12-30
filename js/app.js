@@ -2337,14 +2337,15 @@ function dataSyncSheet(){
 function syncCfgSheet(){
   const c=syncCfg();
   modal(`<h3>存档位置设置</h3>
-    <div class="muted" style="line-height:1.7;margin:0 0 12px;">找一个 GitHub 仓库，把记录存成仓库里的一个 json 文件即可。令牌只需要这个仓库的内容读写权限。</div>
+    <div class="muted" style="line-height:1.7;margin:0 0 12px;">已经默认填好了，不用改：任何设备打开就能直接上传、自动拉取。只有想换仓库时才需要改这里的值。</div>
     <div class="field"><label>仓库所有者</label><input id="scOwner" value="${esc(c.owner||'')}" placeholder="例如 p1n9577"></div>
     <div class="field"><label>仓库名</label><input id="scRepo" value="${esc(c.repo||'')}" placeholder="例如 exam-data"></div>
     <div class="field"><label>分支</label><input id="scBranch" value="${esc(c.branch||'main')}" placeholder="main"></div>
     <div class="field"><label>文件名</label><input id="scPath" value="${esc(c.path||'exam-data.json')}" placeholder="exam-data.json"></div>
-    <div class="field"><label>访问令牌</label><input id="scToken" type="password" value="${esc(c.token||'')}" placeholder="github_pat_..."></div>
+    <div class="field"><label>访问令牌</label><input id="scToken" type="password" value="${esc(c.token||'')}" placeholder="在此粘贴访问令牌"></div>
     <div class="err" id="scErr"></div>
     <button class="btn" onclick="syncSaveCfg()">保存并验证</button>
+    <button class="btn line" style="margin-top:10px;" onclick="syncResetCfg();syncCfgSheet();">改错了？恢复默认位置（P1N9577 / exam-data）</button>
     <button class="btn line" style="margin-top:10px;" onclick="dataSyncSheet()">返回</button>`);
 }
 function syncSaveCfg(){

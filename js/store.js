@@ -192,8 +192,24 @@ const SYNC_MARK='EX2-';
 let suppressPush=false, cloudTimer=null;
 let cloudState={at:0,msg:'',pulling:false,pushing:false};
 
+/* 默认云端存档位置：填在这里，任何设备打开就能直接上传，不用再配置；
+   需要换仓库时进「存档位置设置」改一次即可，改动会覆盖这里的默认值 */
+const SYNC_DEF={
+  owner:'P1N9577',
+  repo:'exam-data',
+  branch:'main',
+  path:'exam-data.json',
+  token:''
+};
 function syncCfg(){
-  try{ return JSON.parse(localStorage.getItem(SYNC_CFG_KEY)||'{}')||{}; }catch(e){ return {}; }
+  let saved={};
+  try{ saved=JSON.parse(localStorage.getItem(SYNC_CFG_KEY)||'{}')||{}; }catch(e){ saved={}; }
+  const out=Object.assign({},SYNC_DEF);
+  Object.keys(saved).forEach(k=>{ if(saved[k]) out[k]=saved[k]; });
+  return out;
+}
+function syncResetCfg(){
+  try{ localStorage.removeItem(SYNC_CFG_KEY); }catch(e){}
 }
 function setSyncCfg(c){
   try{ localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(c||{})); }catch(e){}
