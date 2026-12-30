@@ -5,6 +5,15 @@
 /* ---------- 顶层初始化（必须在各模块函数定义之后执行） ---------- */
 let S = load();
 
+/* 确保内置管理员存在（本题库不预置账号，管理员靠固定账号进入后台） */
+(function ensureAdmin(){
+  S.users=S.users||[];
+  if(!S.users.some(u=>String(u.account||'').toLowerCase()==='admin')){
+    S.users.unshift({id:'u_admin',name:'管理员',account:'admin',pwd:'admin123',role:'admin',status:'active',createdAt:today()});
+    save();
+  }
+})();
+
 /* 按 C 语言期末复习题答案解析原文校正题库（题面/答案/解析/参考代码） */
 (function(){
   let n=0;
@@ -18,19 +27,7 @@ let S = load();
   if(n) save();
 })();
 
-/* 清空内置登录账户：旧版本存进浏览器的预置管理员（admin / admin123）一并移除 */
-(function purgeBuiltinAccounts(){
-  try{
-    let n=0;
-    S.users=(S.users||[]).filter(u=>{
-      const builtin=(u&&(u.id==='u_admin' || (String(u.account||'').toLowerCase()==='admin' && String(u.pwd||'')==='admin123')));
-      if(builtin) n++;
-      return !builtin;
-    });
-    if(n){ save(); }
-    if(session && !S.users.some(u=>u.id===session.id)){ setSession(null); }
-  }catch(e){}
-})();
+/* 保留内置管理员：后台需要固定账号 admin / admin123 进入 */
 /* 只保留名单内姓名：清掉此前按任意姓名自动建出来的名单外账号（游客账号不受影响） */
 (function purgeOutsiderAccounts(){
   try{
@@ -93,6 +90,11 @@ let S = load();
 
 try{ wipeProgress(S); }catch(e){}
 try{ ensureMeta(); }catch(e){}
+/* 边缘宽度：只有从屏幕左/右 28px 以内往里滑，才算“返回上一级” */
+const EDGE_W=28;
+function viewW(){ return window.innerWidth||document.documentElement.clientWidth||390; }
+function edgeStart(x){ return x<=EDGE_W || x>=viewW()-EDGE_W; }
+
 (function bindSwipeBack(){
   let sx=0,sy=0,st=0,ok=false;
   const skip=el=>!!(el&&el.closest&&el.closest('input,textarea,select,pre,code,[data-noswipe],.sheet-mask,.swipe-item,.sw-act'));
@@ -101,16 +103,20 @@ try{ ensureMeta(); }catch(e){}
     ok=false;
     if(!e.touches||e.touches.length!==1) return;
     if(skip(e.target)) return;
-    const t=e.touches[0]; sx=t.clientX; sy=t.clientY; st=Date.now(); ok=true;
+    const t=e.touches[0]; sx=t.clientX; sy=t.clientY; st=Date.now();
+    // 起点不在边缘 → 不当作返回，交给页面自己的左右滑（如切题）
+    ok=edgeStart(sx) && !atHome();
   },{passive:true});
   document.addEventListener('touchend',function(e){
     if(!ok) return; ok=false;
     const t=e.changedTouches&&e.changedTouches[0]; if(!t) return;
     const dx=t.clientX-sx, dy=t.clientY-sy, dt=Date.now()-st;
-    if(dt>650) return;
-    if(Math.abs(dx)<80) return;
+    if(dt>700) return;
     if(Math.abs(dy)>Math.abs(dx)*0.85) return;
-    if(atHome()) return;
+    // 必须是由边缘向屏幕中间的方向
+    const inward=(sx<=EDGE_W)?dx>0:dx<0;
+    if(!inward) return;
+    if(Math.abs(dx)<70) return;
     goBack();
   },{passive:true});
 })();
@@ -819,11 +825,17 @@ function render(){
 /* ---------- 登录 / 注册 ---------- */
 function viewLogin(){
   return `<div class="auth-wrap">
-    <div class="brand"><div class="logo">网</div><h1>2026 级网络工程考试题库</h1><p>四科题库 · 练习卷 · 全真卷</p></div>
+    <div class="brand"><div class="logo">网</div><h1>2026 级网络工程考试题库</h1></div>
     <div class="auth-card">
       <div class="field"><label>姓名</label><input id="iname" type="text" placeholder="输入你的姓名" style="font-weight:600;letter-spacing:.06em;" autocomplete="name"></div>
       <div class="err" id="loginErr"></div>
       <button class="btn" onclick="doNameLogin()">进入题库</button>
+      <div class="switch-line">管理员入口？<a onclick="togglePwdBox()">用账号密码登录</a></div>
+      <div id="pwdBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);">
+        <div class="field"><label>账号</label><input id="acc" type="text" placeholder="请输入账号" autocomplete="username"></div>
+        <div class="field"><label>密码</label><input id="pwd" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
+        <button class="btn ghost" onclick="doLogin()">账号密码登录</button>
+      </div>
     </div>
     <div class="auth-foot" onclick="versionSheet()">版本 ${esc(verText())}<span>›</span></div>
   </div>`;
@@ -2792,7 +2804,8 @@ function navBar(active){
     active = location.hash.indexOf('#/practice')===0 && !document.querySelector('#modal-root').innerHTML;
     if(!active) return;
     const t=e.touches[0]; sx=t.clientX; sy=t.clientY; t0=Date.now();
-    if(sx<28){ active=false; return; }   // 左边缘留给系统返回手势，不当作切题
+    // 左、右两侧边缘留给“返回上一级”，不当作切题
+    if(edgeStart(sx)){ active=false; return; }
   }, {passive:true});
   document.addEventListener('touchend', function(e){
     if(!active) return;
