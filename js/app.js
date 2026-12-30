@@ -824,12 +824,6 @@ function viewLogin(){
       <div class="field"><label>姓名</label><input id="iname" type="text" placeholder="输入你的姓名" style="font-weight:600;letter-spacing:.06em;" autocomplete="name"></div>
       <div class="err" id="loginErr"></div>
       <button class="btn" onclick="doNameLogin()">进入题库</button>
-      <div class="switch-line">管理员入口？<a onclick="togglePwdBox()">用账号密码登录</a></div>
-      <div id="pwdBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);">
-        <div class="field"><label>账号</label><input id="acc" type="text" placeholder="请输入账号" autocomplete="username"></div>
-        <div class="field"><label>密码</label><input id="pwd" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
-        <button class="btn ghost" onclick="doLogin()">账号密码登录</button>
-      </div>
     </div>
     <div class="auth-foot" onclick="versionSheet()">版本 ${esc(verText())}<span>›</span></div>
   </div>`;
