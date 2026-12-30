@@ -14,8 +14,8 @@ function wipeProgress(D){
     try{ save(); }catch(e){}
   }catch(e){}
 }
-const APP_VER='1.11.1';
-const APP_NOTE='取消邀请码，输入名单内的姓名即可进入题库'
+const APP_VER='1.11.4';
+const APP_NOTE='做题记录双仓备份，退出浏览器不再丢；名单新增“母丹”'
 const VER_MAP={
   '2026-12-25c':'1.0.0','2026-12-25d':'1.1.0','2026-12-25f':'1.2.0','2026-12-25g':'1.2.1',
   '2026-12-25h':'1.2.2','2026-12-25i':'1.3.0','2026-12-25j':'1.4.0','2026-12-25k':'1.5.0',
@@ -62,11 +62,8 @@ function load(){
       try{ applyExamFlag(sd); }catch(e){}
       try{ applyOutlineV2(sd); }catch(e){}
       try{
-        const praw=localStorage.getItem(PKEY);
-        if(praw){
-          const p=JSON.parse(praw)||{};
-          P_FIELDS.forEach(k=>{ if(p[k]!==undefined) sd[k]=p[k]; });
-        }
+        const p=readProgress();
+        if(p){ P_FIELDS.forEach(k=>{ if(p[k]!==undefined) sd[k]=p[k]; }); }
       }catch(e){}
       if(!sd.records) sd.records=[];
       if(!sd.prog) sd.prog={};
@@ -78,15 +75,14 @@ function load(){
     if(!d.users||!d.subjects) return seed();
     /* 旧版把做题记录混在同一个键里：首次读到时迁移到独立进度仓 */
     try{
-      const praw=localStorage.getItem(PKEY);
-      if(praw){
-        const p=JSON.parse(praw)||{};
+      const p=readProgress();
+      if(p){
         P_FIELDS.forEach(k=>{ if(p[k]!==undefined) d[k]=p[k]; });
       } else {
-        const p={};
-        P_FIELDS.forEach(k=>{ if(d[k]!==undefined) p[k]=d[k]; });
-        if(!p.records) p.records=[]; if(!p.prog) p.prog={};
-        localStorage.setItem(PKEY, JSON.stringify(p));
+        const e={};
+        P_FIELDS.forEach(k=>{ if(d[k]!==undefined) e[k]=d[k]; });
+        if(!e.records) e.records=[]; if(!e.prog) e.prog={};
+        localStorage.setItem(PKEY, JSON.stringify(e));
       }
     }catch(e){}
     if(!d.prog) d.prog={};
@@ -144,15 +140,44 @@ function load(){
     return d;
   }catch(e){ return seed(); }
 }
+/* 进度仓打分：记录越多、覆盖科目越广，视为越完整 */
+function pScore(o){
+  if(!o) return -1;
+  return ((o.records||[]).length)*5 + Object.keys(o.prog||{}).length + ((o.favs||[]).length?1:0);
+}
+/* 读进度仓：主仓与备份仓取更完整的一份；备份更全时自动回写主仓（防清缓存/退出浏览器丢记录） */
+function readProgress(){
+  let main=null, bak=null;
+  try{ const r=localStorage.getItem(PKEY); if(r){ main=JSON.parse(r); } }catch(e){ main=null; }
+  try{ const r=localStorage.getItem(PKEY+'_bak'); if(r){ bak=JSON.parse(r); } }catch(e){ bak=null; }
+  if(!main) return bak;
+  if(bak && pScore(bak)>pScore(main)){
+    try{ localStorage.setItem(PKEY, JSON.stringify(bak)); }catch(e){}
+    return bak;
+  }
+  return main;
+}
 function save(){
+  /* 主体与进度分两步写：一步失败不连累另一步 */
   try{
     const base={};
     Object.keys(S).forEach(k=>{ if(P_FIELDS.indexOf(k)<0) base[k]=S[k]; });
     localStorage.setItem(KEY, JSON.stringify(base));
+  }catch(e){ toast('题库数据保存失败：存储空间不足'); }
+  saveProgress();
+}
+function saveProgress(){
+  try{
     const p={};
     P_FIELDS.forEach(k=>{ if(S[k]!==undefined) p[k]=S[k]; });
-    localStorage.setItem(PKEY, JSON.stringify(p));
-  }catch(e){ toast('存储空间不足，保存失败'); }
+    const str=JSON.stringify(p);
+    localStorage.setItem(PKEY, str);
+    /* 双写一份备份：主仓被清空或写坏时可回滚 */
+    try{
+      localStorage.setItem(PKEY+'_bak', str);
+      localStorage.setItem(PKEY+'_at', String(Date.now()));
+    }catch(e){}
+  }catch(e){ toast('做题记录保存失败：存储空间不足'); }
 }
 function uid(p){ return p+'_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
 function today(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }

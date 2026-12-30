@@ -23,7 +23,7 @@ const PUB_INVITES=['EXAM-2026','EXAM-PZWL38','EXAM-J97G35','EXAM-WL-2026','EXAM-
 const INVITE_OPEN=true;
 const isOpenCode=c=>/^EXAM-[A-Z0-9]{4,10}$/.test(String(c||'').trim().toUpperCase());
 /* 免邀请码名单：姓名命中任意一个即可进入题库 */
-const ALLOWED_NAMES=['刘宇姿','林菲','孙洋萍','李欣蕊','郭燕','吉衣青莫'];
+const ALLOWED_NAMES=['刘宇姿','林菲','孙洋萍','李欣蕊','郭燕','吉衣青莫','母丹'];
 const normName=s=>String(s||'').replace(/[\s\u3000]/g,'').trim();
 const nameAllowed=s=>{ const n=normName(s); return !!n && ALLOWED_NAMES.some(x=>normName(x)===n); };
 /* 放行时把码登记到本机，便于再次进入与管理 */

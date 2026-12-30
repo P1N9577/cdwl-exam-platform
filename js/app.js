@@ -649,6 +649,11 @@ function getProg(sid){
   if(!S.prog[k]) S.prog[k]={marked:{},last:0};
   return S.prog[k];
 }
+/* 记录“练到第几题”并立刻落盘（否则关闭浏览器后进度丢失） */
+function touchProg(sid,idx){
+  getProg(sid).last=idx;
+  saveProgress();
+}
 function markQ(sid,key,res,paperId){
   const p=getProg(sid);
   if(paperId){
@@ -1435,6 +1440,8 @@ function wipeAllDo(){
   S.wipeVer=5;
   PR=null;
   try{ localStorage.removeItem(KEY+'_prac'); }catch(e){}
+  /* 用户主动清空：备份同步清掉，否则下次启动会被当成“记录变少”自动恢复 */
+  try{ localStorage.removeItem(PKEY+'_bak'); localStorage.removeItem(PKEY+'_at'); }catch(e){}
   try{ save(); }catch(e){}
   closeModal(); toast('已清空全部做题记录'); go('#/home'); render();
 }
@@ -1904,13 +1911,13 @@ function pick(idx){
   const ok=(idx===cur.q.answer);
   pr.judged[key]={picked:idx,ok:ok};
   markQ(pr.sid,key,{picked:idx,ok:ok},pr.paperId);
-  getProg(pr.sid).last=i;
+  touchProg(pr.sid,i);
   savePR(); renderPracBody();
   if(ok && i<pr.items.length-1){
     setTimeout(()=>{
       const p=loadPR();
       if(p && p.idx===i && p.judged[key] && p.judged[key].ok){
-        p.idx=i+1; getProg(p.sid).last=p.idx; savePR(); render(); 
+        p.idx=i+1; touchProg(p.sid,p.idx); savePR(); render(); 
       }
     },650);
   }
@@ -1918,18 +1925,18 @@ function pick(idx){
 function nextQ(){
   const pr=loadPR(); if(!pr) return;
   const i=prIndex();
-  if(i<pr.items.length-1){ pr.idx=i+1; getProg(pr.sid).last=pr.idx; savePR(); render(); }
+  if(i<pr.items.length-1){ pr.idx=i+1; touchProg(pr.sid,pr.idx); savePR(); render(); }
   else finishPractice();
 }
 function prevQ(){
   const pr=loadPR(); if(!pr) return;
   const i=prIndex();
-  if(i>0){ pr.idx=i-1; getProg(pr.sid).last=pr.idx; savePR(); render(); }
+  if(i>0){ pr.idx=i-1; touchProg(pr.sid,pr.idx); savePR(); render(); }
 }
 function jumpQ(i){
   const pr=loadPR(); if(!pr) return;
   const same=(i===prIndex());
-  pr.idx=i; getProg(pr.sid).last=i; savePR(); closeModal(); render();
+  pr.idx=i; touchProg(pr.sid,i); savePR(); closeModal(); render();
   if(same) toast('已定位到第 '+(i+1)+' 题');
 }
 function showCard2(){
