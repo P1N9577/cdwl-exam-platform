@@ -2330,6 +2330,7 @@ function dataSyncSheet(){
     </div>
     <button class="btn" onclick="syncPullNow()">从云端拉取（合并别端的记录）</button>
     <button class="btn ghost" style="margin-top:10px;" onclick="syncPushNow()">立即上传（把本机记录推到云端）</button>
+    <button class="btn line" style="margin-top:10px;" onclick="claimGuestNow()">把「游客」的做题记录并入我（${esc((currentUser()||{}).name||'未登录')}）</button>
     <button class="btn line" style="margin-top:10px;" onclick="syncCfgSheet()">存档位置设置</button>
     <button class="btn line" style="margin-top:10px;" onclick="syncCodeSheet()">用同步码搬运（不想配令牌时用）</button>
     <button class="btn ghost" style="margin-top:10px;" onclick="closeModal()">关闭</button>`);
@@ -2371,6 +2372,18 @@ async function syncPushNow(){
   toast('正在上传…');
   try{ await cloudPush(true); closeModal(); toast('已上传到云端'); }
   catch(e){ toast(e.message||'上传失败'); }
+}
+/* 把「游客」名下的记录并入当前姓名，然后自动上传云端 */
+async function claimGuestNow(){
+  let r;
+  try{ r=claimGuestData(); }
+  catch(e){ toast(e.message||'并入失败'); return; }
+  render();
+  const msg='已并入「游客」：记录 '+r.records+' 条 · 痕迹 '+r.prog+' 项 · 收藏 '+r.favs+' 条';
+  toast(msg);
+  try{ await cloudPush(true); toast(msg+'，并已上传云端'); }
+  catch(e){ toast(msg+'；云端上传稍后会自动重试'); }
+  closeModal();
 }
 function syncCodeSheet(){
   modal(`<h3>同步码</h3>

@@ -14,8 +14,8 @@ function wipeProgress(D){
     try{ save(); }catch(e){}
   }catch(e){}
 }
-const APP_VER='1.11.4';
-const APP_NOTE='做题记录双仓备份，退出浏览器不再丢；名单新增“母丹”'
+const APP_VER='1.13.0';
+const APP_NOTE='默认存档位置即填即用；新增“把游客记录并入当前姓名”'
 const VER_MAP={
   '2026-12-25c':'1.0.0','2026-12-25d':'1.1.0','2026-12-25f':'1.2.0','2026-12-25g':'1.2.1',
   '2026-12-25h':'1.2.2','2026-12-25i':'1.3.0','2026-12-25j':'1.4.0','2026-12-25k':'1.5.0',
@@ -380,6 +380,52 @@ function recOwner(r){
   return u?('n:'+normName(u.name)):'anon';
 }
 function myRecs(){ const o=ownerKey(); return (S.records||[]).filter(r=>recOwner(r)===o); }
+/* 把「游客」名下的练习记录 / 做题痕迹 / 收藏，并入当前姓名名下 */
+const GUEST_KEY='n:游客';
+function claimGuestData(){
+  const u=currentUser();
+  if(!u) throw new Error('请先用姓名登录');
+  const dst=ownerKey(u);
+  if(dst===GUEST_KEY) throw new Error('当前就是游客，无需并入');
+  let nRec=0,nProg=0,nFav=0;
+  (S.records||[]).forEach(r=>{
+    if(recOwner(r)===GUEST_KEY){
+      r.owner=dst;
+      if(u.name) r.userName=u.name;
+      nRec++;
+    }
+  });
+  Object.keys(S.prog||{}).forEach(k=>{
+    if(k.indexOf(GUEST_KEY+'|')!==0) return;
+    const nk=dst+'|'+k.slice(GUEST_KEY.length+1);
+    const src=S.prog[k]||{};
+    const old=S.prog[nk]||{marked:{},last:0};
+    const pm=Object.assign({},old.pmarks||{});
+    Object.keys(src.pmarks||{}).forEach(pid=>{
+      pm[pid]=Object.assign({},pm[pid]||{},src.pmarks[pid]||{});
+    });
+    S.prog[nk]={
+      marked:Object.assign({},src.marked||{},old.marked||{}),
+      pmarks:pm,
+      last:Math.max(Number(src.last)||0,Number(old.last)||0)
+    };
+    delete S.prog[k];
+    nProg++;
+  });
+  const move=arr=>{
+    if(!Array.isArray(arr)) return [];
+    return arr.map(v=>{
+      const s=String(v);
+      if(s.indexOf(GUEST_KEY+'|')!==0) return v;
+      nFav++;
+      return dst+'|'+s.slice(GUEST_KEY.length+1);
+    });
+  };
+  S.favs=move(S.favs);
+  S.qfavs=move(S.qfavs);
+  save();
+  return {records:nRec,prog:nProg,favs:nFav,name:u.name};
+}
 function currentUser(){
   if(!session) return null;
   const u=S.users.find(x=>x.id===session.id);
