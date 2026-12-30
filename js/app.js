@@ -14,6 +14,44 @@ let S = load();
   }
 })();
 
+/* 记录归属迁移：旧版本按随机账号 id 存记录，改成按姓名归属，两端同名即可对上同一份 */
+(function migrateOwner(){
+  try{
+    const fixKey=k=>{
+      const str=String(k||''); const i=str.indexOf('|');
+      if(i<0) return k;
+      const pre=str.slice(0,i);
+      if(pre==='anon'||pre.indexOf('n:')===0) return k;
+      const u=(S.users||[]).find(x=>x.id===pre);
+      if(!u) return k;
+      return 'n:'+normName(u.name)+str.slice(i);
+    };
+    let ch=false;
+    if(S.prog){
+      const np={};
+      Object.keys(S.prog).forEach(k=>{
+        const v=S.prog[k]||{}; const nk=fixKey(k);
+        if(nk!==k) ch=true;
+        if(!np[nk]){ np[nk]=v; return; }
+        const pm=Object.assign({},np[nk].pmarks||{});
+        Object.keys(v.pmarks||{}).forEach(pid=>{ pm[pid]=Object.assign({},pm[pid]||{},v.pmarks[pid]||{}); });
+        np[nk]={
+          marked:Object.assign({},np[nk].marked||{},v.marked||{}),
+          pmarks:pm,
+          last:Math.max(Number(np[nk].last)||0,Number(v.last)||0)
+        };
+      });
+      S.prog=np;
+    }
+    if(S.favs){ const o=[]; S.favs.map(fixKey).forEach(k=>{ if(o.indexOf(k)<0) o.push(k); }); S.favs=o; }
+    if(S.qfavs){ const o=[]; S.qfavs.map(fixKey).forEach(k=>{ if(o.indexOf(k)<0) o.push(k); }); S.qfavs=o; }
+    (S.records||[]).forEach(r=>{
+      if(!r.owner){ const u=(S.users||[]).find(x=>x.id===r.userId); if(u){ r.owner='n:'+normName(u.name); ch=true; } }
+    });
+    if(ch) save();
+  }catch(e){}
+})();
+
 /* 按 C 语言期末复习题答案解析原文校正题库（题面/答案/解析/参考代码） */
 (function(){
   let n=0;
@@ -644,7 +682,7 @@ function qByKey(pid,qid){
 }
 function allPapers(){ const out=[]; S.subjects.forEach(s=>papersOf(s).forEach(m=>out.push({s:s,m:m}))); return out; }
 function getProg(sid){
-  const me=currentUser(); const k=(me?me.id:'anon')+'|'+sid;
+  const k=ownerKey()+'|'+sid;
   if(!S.prog) S.prog={};
   if(!S.prog[k]) S.prog[k]={marked:{},last:0};
   return S.prog[k];
@@ -669,7 +707,7 @@ function paperMarks(sid,paperId){
   const p=getProg(sid);
   return (paperId && p.pmarks && p.pmarks[paperId]) || {};
 }
-function favKey(sid,mid){ const me=currentUser(); return (me?me.id:'anon')+'|'+mid; }
+function favKey(sid,mid){ return ownerKey()+'|'+mid; }
 function isFav(mid){ return (S.favs||[]).indexOf(favKey('',mid))>=0; }
 function toggleFav(sid,mid){
   if(!S.favs) S.favs=[];
@@ -678,7 +716,7 @@ function toggleFav(sid,mid){
   if(i>=0){ S.favs.splice(i,1); toast('已取消收藏'); } else { S.favs.push(k); toast('已收藏'); }
   save(); render();
 }
-function qfavKey(pid,qid){ const u=currentUser(); return (u?u.id:'anon')+'|'+pid+'|'+qid; }
+function qfavKey(pid,qid){ return ownerKey()+'|'+pid+'|'+qid; }
 function isQFav(pid,qid){ return (S.qfavs||[]).indexOf(qfavKey(pid,qid))>=0; }
 function toggleQFav(pid,qid){
   if(!S.qfavs) S.qfavs=[];
@@ -687,7 +725,7 @@ function toggleQFav(pid,qid){
   save(); render();
 }
 function myQFavs(sid){
-  const u=currentUser(), pre=(u?u.id:'anon')+'|';
+  const pre=ownerKey()+'|';
   const out=[];
   subjectQuestions(findSubject(sid)||{}).forEach(it=>{
     if((S.qfavs||[]).indexOf(pre+it.pid+'|'+it.qid)>=0) out.push(it);
@@ -992,7 +1030,7 @@ function viewHome(me){
     doneQ+=qs.filter(it=>prog.marked[it.pid+'|'+it.qid]).length;
   });
   const pct=totalQ?Math.round(doneQ/totalQ*100):0;
-  const recs=S.records.filter(r=>r.userId===me.id).slice(-2).reverse();
+  const recs=myRecs().slice(-2).reverse();
   const isAdmin=me.role==='admin';
   const mv=(S.meta&&S.meta.version)||APP_VER;
   const mt=String((S.meta&&S.meta.updatedAt)||'');
@@ -1111,7 +1149,7 @@ function viewPapers(sid,kind){
       const p=m.paper||{questions:[]};
       const total=p.questions.reduce((a,q)=>a+Number(q.score||0),0);
       const me0=currentUser();
-      const rec=(S.records||[]).filter(r=>r.paperId===m.id&&(!me0||r.userId===me0.id))
+      const rec=(S.records||[]).filter(r=>r.paperId===m.id&&(!me0||recOwner(r)===ownerKey(me0)))
         .sort((a,b)=>String(b.submitAt||'').localeCompare(String(a.submitAt||'')))[0];
       const marks=Object.keys(((getProg(sid).pmarks||{})[m.id])||{}).length;
       return `<div class="item" style="margin-bottom:10px;" onclick="showStartPicker('${sid}','${m.id}')">
@@ -1394,7 +1432,7 @@ function viewPaper(sid,mid){
   if(!s||!m||!m.paper) return '<div class="page"><div class="empty">试卷不存在</div></div>';
   const p=m.paper, total=p.questions.reduce((a,q)=>a+Number(q.score||0),0);
   const me=currentUser();
-  const mine=S.records.filter(r=>r.userId===me.id&&r.paperId===m.id);
+  const mine=myRecs().filter(r=>r.paperId===m.id);
   const best=mine.length?Math.max.apply(null,mine.map(r=>r.score)):null;
   return `<div class="topbar"><div class="side" onclick="history.back()" style="cursor:pointer;">‹ 返回</div>
     <h1>试卷</h1><div class="side right"><div class="icon-btn" onclick="toggleFav('${sid}','${mid}')">${isFav(mid)?'★':'☆'}</div></div></div>
@@ -2023,7 +2061,7 @@ function finishPractice(){
   });
   const score=total?Math.round(got/total*1000)/10:0;
   const s=findSubject(pr.sid);
-  const rec={id:uid('r'),userId:me.id,userName:me.name,paperId:pr.paperId||'mixed',subjectId:pr.sid,
+  const rec={id:uid('r'),userId:me.id,userName:me.name,owner:ownerKey(me),paperId:pr.paperId||'mixed',subjectId:pr.sid,
     subjectName:s?s.name:'',title:pr.title,got:got,total:total,score:score,correct:correct,
     qcount:detail.length,pass:60,submitAt:today()+' '+nowTime(),detail:detail};
   S.records.push(rec); save();
@@ -2158,7 +2196,7 @@ function viewResult(rid){
 
 /* ---------- 考试记录 ---------- */
 function viewRecords(me){
-  const list=S.records.filter(r=>r.userId===me.id).slice().reverse();
+  const list=myRecs().slice().reverse();
   return `<div class="topbar"><div class="side" onclick="go('#/me')" style="cursor:pointer;">‹ 返回</div>
     <h1>我的练习</h1><div class="side right"></div></div>
   <div class="page">
@@ -2209,7 +2247,7 @@ function bindLibrary(){
 }
 function viewMe(me){
   const pending=S.users.filter(u=>u.status==='pending').length;
-  const myCount=S.records.filter(r=>r.userId===me.id).length;
+  const myCount=myRecs().length;
   return `<div class="topbar"><div class="side"></div><h1>我的</h1><div class="side right"></div></div>
   <div class="page">
     <div class="profile" onclick="profileSheet()" style="cursor:pointer;">
@@ -2227,6 +2265,8 @@ function viewMe(me){
       <div class="menu-item" onclick="addToHomeTip()"><div class="ico">${mIcon('down')}</div><div class="grow">添加到手机桌面</div><div class="arrow">›</div></div>
       <div class="menu-item" onclick="toggleTheme()"><div class="ico">${themeMode()==='dark'?'☀':'🌙'}</div><div class="grow">白天 / 黑夜</div>
         <span class="tiny">${themeMode()==='dark'?'黑夜':'白天'}</span><div class="arrow">›</div></div>
+      <div class="menu-item" onclick="dataSyncSheet()"><div class="ico">☁</div><div class="grow">数据同步（小程序 / 浏览器）</div>
+        <span class="tiny">${syncReady()?'已连通':'未配置'}</span><div class="arrow">›</div></div>
       <div class="menu-item" onclick="versionSheet()"><div class="ico">${mIcon('history')}</div><div class="grow">版本与更新记录</div>
         <span class="tiny">v${esc((S.meta&&S.meta.version)||APP_VER)}</span><div class="arrow">›</div></div>
       <div class="menu-item" onclick="about()"><div class="ico">${mIcon('info')}</div><div class="grow">关于</div><div class="arrow">›</div></div>
@@ -2274,6 +2314,95 @@ function about(){
     <p class="muted" style="margin:0 0 10px;">账号：输入姓名即可进入题库，无需邀请码；数据保存在本机浏览器。<br>当前版本 v${esc((S.meta&&S.meta.version)||APP_VER)} · ${esc((S.meta&&S.meta.updatedAt)||'')}</p>
     <button class="btn" onclick="closeModal()">知道了</button>`);
 }
+/* ---------- 数据同步面板 ---------- */
+function syncTimeText(){
+  const t=cloudState.at; if(!t) return '—';
+  const d=new Date(t);
+  return (d.getMonth()+1)+'-'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+}
+function dataSyncSheet(){
+  const c=syncCfg(), ready=syncReady(c);
+  modal(`<h3>数据同步</h3>
+    <div class="muted" style="line-height:1.7;margin:0 0 12px;">小程序里和浏览器里各存一份做题记录。配好云端存档后，做完题自动上传、打开页面自动拉取，两端就一致了。</div>
+    <div style="background:var(--fill,#f7f9fd);border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;line-height:1.7;">
+      <div>云端存档：<b>${ready?'已配置':'未配置'}</b></div>
+      <div>最近同步：${esc(syncTimeText())}${cloudState.msg?' · '+esc(cloudState.msg):''}</div>
+    </div>
+    <button class="btn" onclick="syncPullNow()">从云端拉取（合并别端的记录）</button>
+    <button class="btn ghost" style="margin-top:10px;" onclick="syncPushNow()">立即上传（把本机记录推到云端）</button>
+    <button class="btn line" style="margin-top:10px;" onclick="syncCfgSheet()">存档位置设置</button>
+    <button class="btn line" style="margin-top:10px;" onclick="syncCodeSheet()">用同步码搬运（不想配令牌时用）</button>
+    <button class="btn ghost" style="margin-top:10px;" onclick="closeModal()">关闭</button>`);
+}
+function syncCfgSheet(){
+  const c=syncCfg();
+  modal(`<h3>存档位置设置</h3>
+    <div class="muted" style="line-height:1.7;margin:0 0 12px;">找一个 GitHub 仓库，把记录存成仓库里的一个 json 文件即可。令牌只需要这个仓库的内容读写权限。</div>
+    <div class="field"><label>仓库所有者</label><input id="scOwner" value="${esc(c.owner||'')}" placeholder="例如 p1n9577"></div>
+    <div class="field"><label>仓库名</label><input id="scRepo" value="${esc(c.repo||'')}" placeholder="例如 exam-data"></div>
+    <div class="field"><label>分支</label><input id="scBranch" value="${esc(c.branch||'main')}" placeholder="main"></div>
+    <div class="field"><label>文件名</label><input id="scPath" value="${esc(c.path||'exam-data.json')}" placeholder="exam-data.json"></div>
+    <div class="field"><label>访问令牌</label><input id="scToken" type="password" value="${esc(c.token||'')}" placeholder="github_pat_..."></div>
+    <div class="err" id="scErr"></div>
+    <button class="btn" onclick="syncSaveCfg()">保存并验证</button>
+    <button class="btn line" style="margin-top:10px;" onclick="dataSyncSheet()">返回</button>`);
+}
+function syncSaveCfg(){
+  const g=id=>((document.getElementById(id)||{}).value||'').trim();
+  const cfg={owner:g('scOwner'),repo:g('scRepo'),branch:g('scBranch')||'main',path:g('scPath')||'exam-data.json',token:g('scToken')};
+  const err=document.getElementById('scErr');
+  if(!cfg.owner||!cfg.repo||!cfg.path||!cfg.token){ if(err) err.textContent='五项都要填'; return; }
+  setSyncCfg(cfg);
+  toast('设置已保存，正在验证…');
+  cloudPush().then(()=>{ closeModal(); toast('已连通，记录已上传到云端'); })
+    .catch(e=>{ toast(e.message||'验证失败'); });
+}
+async function syncPullNow(){
+  toast('正在从云端拉取…');
+  try{
+    const r=await cloudPull();
+    render();
+    closeModal();
+    toast(r.empty?'云端还没有存档，先上传一次':'已合并云端最新记录');
+  }catch(e){ toast(e.message||'拉取失败'); }
+}
+async function syncPushNow(){
+  toast('正在上传…');
+  try{ await cloudPush(true); closeModal(); toast('已上传到云端'); }
+  catch(e){ toast(e.message||'上传失败'); }
+}
+function syncCodeSheet(){
+  modal(`<h3>同步码</h3>
+    <div class="muted" style="line-height:1.7;margin:0 0 12px;">生成一段码，复制到另一端粘进来，两边的记录就合到一起了。</div>
+    <button class="btn" onclick="syncGenCode()">生成同步码（读本机记录）</button>
+    <div class="field" style="margin-top:12px;"><label>同步码</label><textarea id="scIn" style="min-height:88px;font-size:12px;" placeholder="粘贴另一端的同步码"></textarea></div>
+    <button class="btn ghost" onclick="syncUseCode()">导入这段记录</button>
+    <button class="btn line" style="margin-top:10px;" onclick="dataSyncSheet()">返回</button>`);
+}
+function syncGenCode(){
+  const el=document.getElementById('scIn'); if(!el) return;
+  try{
+    el.value=syncCode();
+    copyText(el.value);
+    toast('同步码已生成并复制');
+  }catch(e){ toast('生成失败：'+(e.message||'')); }
+}
+function syncUseCode(){
+  const el=document.getElementById('scIn'); if(!el) return;
+  try{
+    const d=readSyncCode(el.value);
+    const merged=mergeCloud({records:S.records,prog:S.prog,favs:S.favs,qfavs:S.qfavs},d);
+    applyCloud(merged);
+    closeModal(); render();
+    toast('已导入并合并：记录 '+merged.records.length+' 条');
+  }catch(e){ toast(e.message||'导入失败'); }
+}
+/** 打开页面时自动从云端拉一次（配置完整才执行） */
+function syncAutoPull(){
+  if(!syncReady()) return;
+  cloudPull().then(()=>{ try{ render(); }catch(e){} }).catch(()=>{});
+}
+
 function logout(){
   modal(`<h3>退出登录</h3><p class="muted" style="text-align:center;">确定退出当前账号吗？</p>
     <div style="display:flex;gap:10px;margin-top:16px;"><button class="btn line" onclick="closeModal()">取消</button>
@@ -2352,7 +2481,9 @@ function adminUsersHtml(){
     <div class="hint">点账号可查看该用户的做题与使用状态；禁用后该账号无法登录，考试记录仍保留。</div>`;
 }
 function userStats(uid){
-  const recs=(S.records||[]).filter(r=>r.userId===uid).slice().sort((a,b)=>String(b.submitAt||'').localeCompare(String(a.submitAt||'')));
+  const uu=(S.users||[]).find(x=>x.id===uid);
+  const ok=uu?ownerKey(uu):'';
+  const recs=(S.records||[]).filter(r=>(r.owner&&ok)?r.owner===ok:r.userId===uid).slice().sort((a,b)=>String(b.submitAt||'').localeCompare(String(a.submitAt||'')));
   let marks=0;
   (S.subjects||[]).forEach(s=>{
     const p=(S.prog||{})[uid+'|'+s.id];
@@ -2861,4 +2992,5 @@ function examGuardExit(){
   if(!localStorage.getItem(KEY)){
     save();
   }
+  try{ setTimeout(syncAutoPull,1500); }catch(e){}
 })();

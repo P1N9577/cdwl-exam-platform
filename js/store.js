@@ -143,7 +143,9 @@ function load(){
 /* 进度仓打分：记录越多、覆盖科目越广，视为越完整 */
 function pScore(o){
   if(!o) return -1;
-  return ((o.records||[]).length)*5 + Object.keys(o.prog||{}).length + ((o.favs||[]).length?1:0);
+  let mk=0;
+  Object.keys(o.prog||{}).forEach(k=>{ mk+=Object.keys((o.prog[k]||{}).marked||{}).length; });
+  return ((o.records||[]).length)*5 + mk*2 + Object.keys(o.prog||{}).length + ((o.favs||[]).length?1:0);
 }
 /* 读进度仓：主仓与备份仓取更完整的一份；备份更全时自动回写主仓（防清缓存/退出浏览器丢记录） */
 function readProgress(){
@@ -178,7 +180,151 @@ function saveProgress(){
       localStorage.setItem(PKEY+'_at', String(Date.now()));
     }catch(e){}
   }catch(e){ toast('做题记录保存失败：存储空间不足'); }
+  try{ scheduleCloudPush(); }catch(e){}
 }
+/* ============================================================
+   跨端同步：小程序端与浏览器端的做题记录互相同步
+   · 同步码：一段可复制的文本，手动在两端之间搬运
+   · 云端存档：GitHub 仓库里存一个 JSON 文件，配置一次后自动上下行
+   ============================================================ */
+const SYNC_CFG_KEY='examhub_v4_sync';
+const SYNC_MARK='EX2-';
+let suppressPush=false, cloudTimer=null;
+let cloudState={at:0,msg:'',pulling:false,pushing:false};
+
+function syncCfg(){
+  try{ return JSON.parse(localStorage.getItem(SYNC_CFG_KEY)||'{}')||{}; }catch(e){ return {}; }
+}
+function setSyncCfg(c){
+  try{ localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(c||{})); }catch(e){}
+}
+function syncReady(c){
+  c=c||syncCfg();
+  return !!(c.owner&&c.repo&&c.path&&c.token);
+}
+/* UTF-8 安全的 base64url */
+function b64e(str){
+  return btoa(unescape(encodeURIComponent(String(str)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function b64d(s){
+  s=String(s||'').replace(/-/g,'+').replace(/_/g,'/');
+  while(s.length%4) s+='=';
+  return decodeURIComponent(escape(atob(s)));
+}
+/* 打包要同步的数据（只含记录类，不含题库本身） */
+function packCloud(){
+  return {
+    v:2, at:Date.now(),
+    records:S.records||[], prog:S.prog||{}, favs:S.favs||[], qfavs:S.qfavs||[]
+  };
+}
+/* 合并两端数据：记录按 id 去重取较新，做题痕迹取并集，进度取更靠后的一处 */
+function mergeCloud(a,b){
+  a=a||{}; b=b||{};
+  const recs={};
+  const addR=r=>{ if(!r||!r.id) return; const o=recs[r.id]; if(!o){ recs[r.id]=r; return; }
+    if(String(r.submitAt||'')>String(o.submitAt||'')) recs[r.id]=r; };
+  (b.records||[]).forEach(addR); (a.records||[]).forEach(addR);
+  const out={records:Object.values(recs), prog:{}, favs:[], qfavs:[]};
+  out.records.sort((x,y)=>String(x.submitAt||'').localeCompare(String(y.submitAt||'')));
+  const keys=new Set([].concat(Object.keys(b.prog||{}),Object.keys(a.prog||{})));
+  keys.forEach(k=>{
+    const x=(b.prog||{})[k]||{}, y=(a.prog||{})[k]||{};
+    const pm={};
+    [x.pmarks||{},y.pmarks||{}].forEach(src=>Object.keys(src).forEach(pid=>{
+      pm[pid]=Object.assign({},pm[pid]||{},src[pid]||{});
+    }));
+    out.prog[k]={
+      marked:Object.assign({},x.marked||{},y.marked||{}),
+      pmarks:pm,
+      last:Math.max(Number(x.last)||0,Number(y.last)||0)
+    };
+  });
+  const uni=(p,q)=>{ const o=[]; (p||[]).concat(q||[]).forEach(v=>{ if(v&&o.indexOf(v)<0) o.push(v); }); return o; };
+  out.favs=uni(a.favs,b.favs);
+  out.qfavs=uni(a.qfavs,b.qfavs);
+  return out;
+}
+/* 把合并结果写回本机（不触发自动上传） */
+function applyCloud(d){
+  suppressPush=true;
+  try{
+    S.records=d.records||[]; S.prog=d.prog||{}; S.favs=d.favs||[]; S.qfavs=d.qfavs||[];
+    save();
+  }finally{ suppressPush=false; }
+}
+/* 生成同步码：形如 EX2-xxxxx，整段记录压缩在里面的文本 */
+function syncCode(){
+  return SYNC_MARK+b64e(JSON.stringify(packCloud()));
+}
+function readSyncCode(code){
+  code=String(code||'').trim();
+  const i=code.indexOf(SYNC_MARK);
+  if(i<0) throw new Error('同步码格式不对，应以 EX2- 开头');
+  const raw=b64d(code.slice(i+SYNC_MARK.length));
+  const d=JSON.parse(raw);
+  if(!d||typeof d!=='object') throw new Error('同步码内容无法识别');
+  return d;
+}
+/* ---------- GitHub 云端存档 ---------- */
+function ghUrl(cfg){
+  return 'https://api.github.com/repos/'+cfg.owner+'/'+cfg.repo+'/contents/'+encodeURIComponent(cfg.path)
+    + (cfg.branch?('?ref='+encodeURIComponent(cfg.branch)):'');
+}
+function ghHeaders(cfg){
+  return {'Accept':'application/vnd.github+json','Authorization':'Bearer '+cfg.token,'Content-Type':'application/json'};
+}
+async function cloudPull(){
+  const cfg=syncCfg();
+  if(!syncReady(cfg)) throw new Error('还没有填写云端存档设置');
+  cloudState.pulling=true;
+  try{
+    const r=await fetch(ghUrl(cfg),{headers:ghHeaders(cfg),cache:'no-store'});
+    if(r.status===404){ cloudState.msg='云端还没有存档，先点一次“立即上传”'; return {ok:true,empty:true}; }
+    if(r.status===401||r.status===403) throw new Error('令牌无效或没有该仓库的权限');
+    if(!r.ok) throw new Error('拉取失败：HTTP '+r.status);
+    const j=await r.json();
+    let txt='';
+    try{ txt=b64d(String(j.content||'').replace(/\s/g,'')); }catch(e){ throw new Error('云端文件解码失败'); }
+    const remote=JSON.parse(txt);
+    const merged=mergeCloud({records:S.records,prog:S.prog,favs:S.favs,qfavs:S.qfavs},remote);
+    applyCloud(merged);
+    cloudState.at=Date.now(); cloudState.msg='已从云端同步';
+    /* 合并后比云端更全时回传一次，第三台设备才拿得到合并结果 */
+    try{ if(pScore(merged)>pScore(remote)) scheduleCloudPush(); }catch(e){}
+    return {ok:true,at:remote.at||0,sha:j.sha};
+  }finally{ cloudState.pulling=false; }
+}
+async function cloudPush(force){
+  const cfg=syncCfg();
+  if(!syncReady(cfg)) throw new Error('还没有填写云端存档设置');
+  cloudState.pushing=true;
+  try{
+    let sha=null;
+    try{
+      const r=await fetch(ghUrl(cfg),{headers:ghHeaders(cfg),cache:'no-store'});
+      if(r.ok){ const j=await r.json(); sha=j.sha; }
+    }catch(e){}
+    const body={message:'做题记录同步 '+new Date().toISOString(),content:b64e(JSON.stringify(packCloud()))};
+    if(cfg.branch) body.branch=cfg.branch;
+    if(sha) body.sha=sha;
+    const r2=await fetch('https://api.github.com/repos/'+cfg.owner+'/'+cfg.repo+'/contents/'+encodeURIComponent(cfg.path),
+      {method:'PUT',headers:ghHeaders(cfg),body:JSON.stringify(body)});
+    if(r2.status===401||r2.status===403) throw new Error('令牌无效或没有写权限');
+    if(!r2.ok) throw new Error('上传失败：HTTP '+r2.status);
+    cloudState.at=Date.now(); cloudState.msg='已上传到云端';
+    return {ok:true};
+  }finally{ cloudState.pushing=false; }
+}
+/* 记录有变化时，延时把最新记录推到云端 */
+function scheduleCloudPush(){
+  if(suppressPush) return;
+  const cfg=syncCfg();
+  if(!syncReady(cfg)) return;
+  clearTimeout(cloudTimer);
+  cloudTimer=setTimeout(()=>{ cloudPush().catch(()=>{}); },4000);
+}
+
 function uid(p){ return p+'_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
 function today(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
@@ -206,6 +352,18 @@ function ensureGuest(){
   }else if(g.status!=='active'){ g.status='active'; try{ save(); }catch(e){} }
   return g;
 }
+/* 记录归属键：用姓名而不是随机 id，两台设备用同一个姓名登录才能对上同一份记录 */
+function ownerKey(u){
+  u=u||currentUser();
+  return u?('n:'+normName(u.name)):'anon';
+}
+function recOwner(r){
+  if(!r) return 'anon';
+  if(r.owner) return r.owner;
+  const u=(S.users||[]).find(x=>x.id===r.userId);
+  return u?('n:'+normName(u.name)):'anon';
+}
+function myRecs(){ const o=ownerKey(); return (S.records||[]).filter(r=>recOwner(r)===o); }
 function currentUser(){
   if(!session) return null;
   const u=S.users.find(x=>x.id===session.id);
